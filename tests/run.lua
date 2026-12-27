@@ -143,7 +143,8 @@ local function boom() error("touched a secret value", 3) end
 Secret.__index, Secret.__newindex, Secret.__call, Secret.__add, Secret.__sub, Secret.__mul, Secret.__div =
     boom, boom, boom, boom, boom, boom, boom
 Secret.__lt, Secret.__le, Secret.__eq, Secret.__concat, Secret.__len, Secret.__unm = boom, boom, boom, boom, boom, boom
-local function secret() return setmetatable({}, Secret) end
+local function secret(value) return setmetatable({ hidden = value }, Secret) end
+local function reveal(value) return type(value) == "table" and rawget(value, "hidden") or value end
 
 local NAMES = { [24858] = "Moonkin Form", [9912] = "Wrath", [25298] = "Starfire", [24977] = "Insect Swarm",
     [9835] = "Moonfire", [408255] = "Eclipse" }
@@ -163,6 +164,7 @@ local function widget(name)
         if method == "Hide" then return function(self) self.shown = false end end
         if method == "SetChecked" then return function(self, v) self.checked = v end end
         if method == "GetChecked" then return function(self) return self.checked end end
+        if method == "SetAlpha" then return function(self, v) self.alpha = v end end
         if method == "SetFont" then return function(self, _, size) self.fontSize = size end end
         if method == "GetStringWidth" then return function(self) return #self.text * self.fontSize * 0.6 end end
         if method == "SetWidth" then return function(self, v) self.width = v end end
@@ -175,7 +177,7 @@ end
 
 local function newClient(opt)
     now = 1000
-    local c = { frames = {}, target = "boss", combat = false, form = 0, casting = nil, printed = {}, plates = { boss = {}, add = {} } }
+    local c = { frames = {}, target = "boss", combat = false, form = 0, casting = nil, printed = {}, health = 1, plates = { boss = {}, add = {} } }
     local env = {
         issecretvalue = function(v) return rawequal(getmetatable(v), Secret) end,
         GetTime = function() return now end,
@@ -210,7 +212,22 @@ local function newClient(opt)
         UnitGUID = function() if opt.instance then return secret() end return c.target end,
         UnitExists = function() return c.target ~= nil end,
         UnitCanAttack = function() return true end,
-        UnitIsDead = function() return false end,
+        UnitIsDead = function() return c.health <= 0 end,
+        UnitIsPlayer = function() return opt.noLimit or false end,
+        UnitIsBossMob = function() return opt.kind == nil end,
+        UnitClassification = function() return opt.kind or "elite" end,
+        UnitIsUnit = function() return secret(true) end,
+        UnitName = function() if opt.instance then return secret("x") end return c.target end,
+        -- The game evaluates the curve; the addon gets a value it cannot read.
+        UnitHealthPercent = function(_, _, curve)
+            local result
+            for _, point in ipairs(curve.points) do if c.health >= point[1] then result = point[2] end end
+            return secret(result)
+        end,
+        Enum = { LuaCurveType = { Step = 1 } },
+        C_CurveUtil = { CreateCurve = function()
+            return { points = {}, SetType = function() end, AddPoint = function(self, x, y) table.insert(self.points, { x, y }) end }
+        end },
         UnitClass = function() return "Druide", opt.class or "DRUID" end,
         UnitLevel = function() return 60 end,
         IsInGroup = function() return opt.raid ~= nil end,
@@ -240,9 +257,17 @@ local function newClient(opt)
     -- What the addon shows: spy on UI.Update.
     local update = c.ns.UI.Update
     c.ns.UI.Update = function(st, ...)
-        c.first, c.second = update(st, ...)
+        update(st, ...)
         c.state = st
-        return c.first, c.second
+        -- What the player sees: the layer that is not transparent.
+        c.layer = nil
+        for _, w in ipairs(c.frames) do
+            if rawget(w, "big") and reveal(w.alpha) == 1 then
+                assert(not c.layer, "both layers visible")
+                c.layer = w
+            end
+        end
+        c.first, c.second = c.layer.big.key, c.layer.small.key
     end
     function c.tick() c.first = nil c.main.scripts.OnUpdate(c.main, 0.1) return c.first end
     c.fire("ADDON_LOADED", "BalanceDPS")
@@ -258,7 +283,7 @@ local function boss(seed, opt)
     local dur = { IS = opt.splendor and 14 or 12, MF = opt.splendor and 15 or 12 }
     local ecl, eclExp, dots, grace, travel = 0, 0, {}, 0, 0.8
     local queue = {}
-    local r = { casts = 0, wrong = 0, resists = 0, slow = 0, starfires = 0, uptime = { IS = 0, MF = 0 } }
+    local r = { casts = 0, wrong = 0, resists = 0, slow = 0, late = 0, starfires = 0, uptime = { IS = 0, MF = 0 } }
     local function at(t, fn) table.insert(queue, { t = t, fn = fn }) end
     local function advance(t)
         while true do
@@ -278,6 +303,7 @@ local function boss(seed, opt)
 
     while not start or now < finish do
         advance(now + 0.03 + rng() * 0.12) -- reaction time
+        c.health = start and math.max(0.001, (finish - now) / opt.length) or 1
         local key = c.tick()
         assert(key, "nothing shown")
         r.casts = r.casts + 1
@@ -288,7 +314,9 @@ local function boss(seed, opt)
         truth.moonkin, truth.inCombat = c.form == 1, c.combat
         truth.eclipse, truth.eclipseExp, truth.dots = ecl, eclExp, dots
         truth.dotDuration = dur
-        if start and Core.Recommend(truth, now) ~= key then
+        local limit = opt.noLimit and 0 or opt.kind and dur.MF / opt.length or 0.07
+        if start and (key == "IS" or key == "MF") and finish - now < dur[key] - 1.5 then r.late = r.late + 1 end
+        if start and Core.Recommend(truth, now, c.health < limit) ~= key then
             r.wrong = r.wrong + 1
             if os.getenv("VERBOSE") then
                 print(("%.2f shows %s, best %s; eclipse %d/%d IS %.2f/%.2f MF %.2f/%.2f"):format(now - start, key, (Core.Recommend(truth, now)),
@@ -359,23 +387,47 @@ local function boss(seed, opt)
 end
 
 local function suite(name, opt, limits)
-    local sum, fights = { wrongRate = 0, slowRate = 0, is = 0, mf = 0, resists = 0 }, 100
+    local sum, fights = { wrongRate = 0, slowRate = 0, is = 0, mf = 0, resists = 0, late = 0 }, 100
     for seed = 1, fights do
         local r = boss(seed, opt)
         for key in pairs(sum) do sum[key] = sum[key] + r[key] / fights end
     end
-    print(("%-34s wrong %4.1f%%  Starfire without Eclipse %4.1f%%  IS %4.1f%%  MF %4.1f%%  resists %.1f"):format(
-        name, sum.wrongRate * 100, sum.slowRate * 100, sum.is * 100, sum.mf * 100, sum.resists))
+    print(("%-34s wrong %4.1f%%  Starfire without Eclipse %4.1f%%  IS %4.1f%%  MF %4.1f%%  resists %4.1f  cut off DoTs %.2f"):format(
+        name, sum.wrongRate * 100, sum.slowRate * 100, sum.is * 100, sum.mf * 100, sum.resists, sum.late))
     check(name .. ": wrong suggestions", sum.wrongRate <= limits.wrong, true)
+    if limits.late then check(name .. ": DoTs cut off by death", sum.late <= limits.late, true) end
     check(name .. ": DoT uptime", math.min(sum.is, sum.mf) >= limits.uptime, true)
 end
 
 print("100 fights of 180 sec each")
-suite("world boss, no resists", { length = 180, resist = 0 }, { wrong = 0.01, uptime = 0.88 })
+suite("world boss, no resists", { length = 180, resist = 0 }, { wrong = 0.01, uptime = 0.85, late = 0.1 })
+suite("the same without the health limit", { length = 180, resist = 0, noLimit = true }, { wrong = 0.01, uptime = 0.88 })
 suite("9% resists", { length = 180, resist = 0.09 }, { wrong = 0.02, uptime = 0.85 })
 suite("raid instance, hidden GUIDs", { length = 180, resist = 0.09, instance = true, splendor = true }, { wrong = 0.02, uptime = 0.85 })
 suite("no nameplates, STOP before SUCCESS", { length = 180, resist = 0.09, instance = true, noPlates = true, stopFirst = true }, { wrong = 0.02, uptime = 0.85 })
 suite("raid with 10 other casters", { length = 180, resist = 0.09, instance = true, splendor = true, raid = 10 }, { wrong = 0.07, uptime = 0.85 })
+
+---------------------------------------------------------------- dying targets
+suite("elite, 45 sec, life known", { length = 45, resist = 0, kind = "elite" }, { wrong = 0.02, uptime = 0.5, late = 0.1 })
+suite("the same without the health limit", { length = 45, resist = 0, kind = "elite", noLimit = true }, { wrong = 0.02, uptime = 0.5 })
+do
+    local normal, kills = { kind = "normal", key = "Wolf" }, {}
+    local s = Core.NewState()
+    Core.SetSplendor(s, true)
+    check("unknown mob: 15 of 20 sec", Core.DotLimit(s, normal, kills), 0.75)
+    check("unknown elite: 15 of 45 sec", math.floor(Core.DotLimit(s, { kind = "elite", key = "x" }, kills) * 100 + 0.5), 33)
+    check("boss", Core.DotLimit(s, { kind = "boss", key = "x" }, kills), 0.07)
+    check("player", Core.DotLimit(s, { kind = "player" }, kills), 0)
+    Core.LearnKill(kills, "Wolf", 50) Core.LearnKill(kills, "Wolf", 70)
+    check("learned mob: 15 of 60 sec", Core.DotLimit(s, normal, kills), 0.25)
+    for _ = 1, 5 do Core.LearnKill(kills, "Wolf", 10) end
+    check("only the last kills count", Core.DotLimit(s, normal, kills), 1)
+
+    s.inCombat = true
+    check("dying target gets no DoTs", Core.Recommend(s, 100, true), "W")
+    s.eclipse, s.eclipseExp, s.dots = 2, 115, { IS = 101, MF = 101 }
+    check("and no Wrath to prepare them", Core.Recommend(s, 100, true), "SF")
+end
 
 ---------------------------------------------------------------- target changes
 local function combatClient(opt)
@@ -447,6 +499,23 @@ do -- The nameplate appears only after the target got its DoT.
     check("late nameplate", c.tick(), "MF")
 end
 
+for _, instance in ipairs({ false, true }) do -- learning in the client
+    local where = instance and " (instance)" or " (open world)"
+    local c = combatClient({ instance = instance, kind = "normal" })
+    check("healthy mob gets DoTs" .. where, c.tick(), "IS")
+    c.health = 0.5
+    check("half dead mob does not" .. where, c.tick(), "W")
+    now = now + 40
+    c.health = 0
+    c.tick() c.tick()
+    local key, list = next(c.env.BalanceDPSDB.kills)
+    check("kill remembered as" .. where, key, instance and "normal 60" or "boss")
+    check("kill time" .. where, #list == 1 and math.floor(list[1] + 0.5), 40)
+    c.select("add")
+    c.health = 0.5
+    check("next mob uses it only for its own kind" .. where, c.tick(), instance and "IS" or "W")
+end
+
 ---------------------------------------------------------------- display and options
 do
     local c = newClient({})
@@ -455,10 +524,8 @@ do
     c.tick()
     local function find(name) for _, w in ipairs(c.frames) do if rawget(w, "name") == name then return w end end end
     local icon
-    local after
-    for _, w in ipairs(c.frames) do
-        if rawget(w, "hotkey") then if rawget(w, "sweep") then icon = w else after = w end end
-    end
+    icon = c.layer.big
+    local after = c.layer.small
     local root, slash, db = find("BalanceDPSFrame"), c.env.SlashCmdList.BALANCEDPS, c.env.BalanceDPSDB
     check("hotkey from the Moonkin bar", icon.hotkey.text, "1")
     check("big hotkey", icon.hotkey.fontSize, 32)

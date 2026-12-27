@@ -22,13 +22,13 @@ ln -s /pfad/zum/repo/BalanceDPS "/pfad/zu/World of Warcraft/<Forever-Ordner>/Int
 
 1. Moonkin Form, falls nicht aktiv
 2. Vor dem Kampf: 2x Wrath
-3. Insect Swarm, wenn es fehlt
-4. Moonfire, wenn es fehlt
+3. Insect Swarm, wenn es fehlt und das Ziel noch lange genug lebt
+4. Moonfire, wenn es fehlt und das Ziel noch lange genug lebt
 5. Wrath, wenn ein DoT während des nächsten Starfire ausläuft und höchstens 2 Eclipse-Stacks da sind
 6. Starfire mit Eclipse
 7. Wrath
 
-Grundlage ist die [MythicSim-Rotation](https://mythicsim.com/wow-forever/sim?spec=balance-druid). Nicht enthalten: Innervate, Elune's Light und alle Regeln zur Restkampfzeit. Mana und Lebenspunkte des Bosses sind für Addons im Kampf nicht lesbar.
+Grundlage ist die [MythicSim-Rotation](https://mythicsim.com/wow-forever/sim?spec=balance-druid). Nicht enthalten: Innervate und Elune's Light. Mana ist für Addons im Kampf nicht lesbar.
 
 ## Optionen
 
@@ -53,6 +53,18 @@ Das Spiel versteckt Buffs und Debuffs im Kampf vor Addons. Eclipse und DoTs werd
 - Die Castzeit von Starfire verrät, ob Eclipse wirklich aktiv war, und korrigiert die Anzeige.
 - Resists auf dem Ziel nehmen DoTs zurück, außerhalb von Gruppen auch Eclipse.
 - DoTs werden pro Ziel gemerkt. In Instanzen klappt das nur, solange die Nameplate des Ziels sichtbar bleibt.
+
+## Sterbende Ziele
+
+Neue DoTs werden nur empfohlen, wenn sie voraussichtlich voll durchlaufen:
+
+- **Bosse:** nicht mehr unter 7 % Leben
+- **Andere Gegner:** nicht mehr unter DoT-Dauer / erwartete Lebenszeit, bei 15 s und 60 s also unter 25 %
+- **Spieler:** keine Grenze
+
+Die erwartete Lebenszeit ist der Mittelwert der letzten 5 Kills, getrennt nach solo und Gruppe. Gelernt wird nach Name, oder nach Level und Elite-Status, wo das Spiel den Namen versteckt. Vor dem ersten Kill gelten 45 s für Elites und 20 s für normale Gegner.
+
+Lebenspunkte sind für Addons nicht lesbar. Das Addon zeichnet deshalb zwei Empfehlungen übereinander, eine mit und eine ohne DoTs, und das Spiel blendet die passende ein. `next=` in der Aufzeichnung ist immer die Empfehlung mit DoTs.
 
 ## Testen
 

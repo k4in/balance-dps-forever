@@ -13,6 +13,7 @@ local plates = {}        -- nameplate frame -> dots table
 local dotsByGUID = {}    -- target GUID -> dots table, where the GUID is readable
 local sentDots           -- dots table of the target the last cast was sent at
 local currentCast        -- castGUID of the running cast
+local target = { kind = "player" } -- what Core.DotLimit needs to know about the target
 local demo               -- { state, nextAt, key } while the demo runs
 local active = false     -- level 60 druid
 
@@ -65,6 +66,47 @@ local function OnTargetChanged()
     end
     Core.OnTargetChanged(state, dots or {})
     RememberTarget()
+end
+
+---------------------------------------------------------------- dying targets
+
+local function IsBoss()
+    if Clean(UnitIsBossMob("target")) or Clean(UnitClassification("target")) == "worldboss"
+        or Clean(UnitLevel("target")) == -1 then
+        return true
+    end
+    for i = 1, 5 do
+        local ok, same = pcall(UnitIsUnit, "target", "boss" .. i)
+        if ok and Clean(same) then return true end
+    end
+    return false
+end
+
+-- Kills are remembered by name, or where the game hides it by level and kind.
+local function ReadTarget()
+    if not UnitExists("target") or UnitIsPlayer("target") or not UnitCanAttack("player", "target") then
+        target = { kind = "player" }
+        return
+    end
+    local classification = Clean(UnitClassification("target")) or "normal"
+    local kind = IsBoss() and "boss" or classification:find("elite") and "elite" or "normal"
+    local who = Clean((UnitName("target"))) or kind .. " " .. tostring(Clean(UnitLevel("target")))
+    target = { kind = kind, key = who .. (state.grouped and " (group)" or "") }
+end
+
+-- The clock runs from the first moment we fight this target until it is dead.
+local function WatchKill(now)
+    if target.kind == "player" then return end
+    local dots = state.dots
+    if UnitIsDead("target") then
+        if dots.engagedAt and target.kind ~= "boss" then
+            Core.LearnKill(db.kills, target.key, now - dots.engagedAt)
+            Log("KILL", string.format("%s %.1f", target.key, now - dots.engagedAt))
+        end
+        dots.engagedAt = nil
+    elseif state.inCombat and not dots.engagedAt then
+        dots.engagedAt = now
+    end
 end
 
 ---------------------------------------------------------------- readable auras
@@ -224,6 +266,18 @@ local function Diagnose()
     Add("moonfire aura secret", function() return C_Secrets.ShouldSpellAuraBeSecret(Core.SPELLS.MF) end)
     Add("target guid", function() return UnitGUID("target") and "readable" end)
     Add("target nameplate", function() return Plate("target") and "found" end)
+    Add("target kind", function() return target.kind .. ", " .. tostring(target.key) end)
+    Add("no new dots below", function()
+        local limit, life = Core.DotLimit(state, target, db.kills)
+        return string.format("%d%% health, expected life %s sec", limit * 100, life and string.format("%d", life) or "-")
+    end)
+    Add("health curve", function()
+        local curve = C_CurveUtil.CreateCurve()
+        curve:SetType(Enum.LuaCurveType.Step)
+        curve:AddPoint(0, 0)
+        curve:AddPoint(0.5, 1)
+        return UnitHealthPercent("target", true, curve)
+    end)
     Add("mana", function() return UnitPower("player", 0) end)
     Add("starfire cast time", function() return C_Spell.GetSpellInfo(Core.SPELLS.SF).castTime end)
     Add("starfire in range", function() return C_Spell.IsSpellInRange(Core.SPELLS.SF, "target") end)
@@ -261,6 +315,7 @@ end
 
 function handlers.PLAYER_TARGET_CHANGED()
     OnTargetChanged()
+    ReadTarget()
     ReadDots()
     Log("TARGET")
 end
@@ -330,6 +385,7 @@ function handlers.UPDATE_SHAPESHIFT_FORM()
     ReadHotkeys()
 end
 
+handlers.INSTANCE_ENCOUNTER_ENGAGE_UNIT = ReadTarget -- now the boss units are known
 handlers.UPDATE_BINDINGS = ReadHotkeys
 handlers.UPDATE_BONUS_ACTIONBAR = ReadHotkeys
 handlers.ACTIONBAR_PAGE_CHANGED = ReadHotkeys
@@ -339,6 +395,7 @@ handlers.PLAYER_LEVEL_UP = function() C_Timer.After(1, CheckActive) end
 
 function handlers.GROUP_ROSTER_UPDATE()
     state.grouped = IsInGroup() and true or false
+    ReadTarget()
 end
 
 function handlers.PLAYER_ENTERING_WORLD()
@@ -358,6 +415,7 @@ function handlers.ADDON_LOADED(name)
     BalanceDPSDB = BalanceDPSDB or {}
     db = BalanceDPSDB
     db.log = db.log or {}
+    db.kills = db.kills or {}
     UI.Create(db)
     Options.CreateMinimapButton(db)
 
@@ -427,6 +485,7 @@ frame:SetScript("OnUpdate", function(_, elapsed)
     if not db then return end
     local now = GetTime()
     if demo then StepDemo(now) end
+    WatchKill(now)
     local shown = demo or db.unlocked
         or active and not db.hidden and (state.inCombat or not db.combatOnly)
     UI.SetShown(shown and true or false)
@@ -439,6 +498,7 @@ frame:SetScript("OnUpdate", function(_, elapsed)
     sinceUpdate = 0
     -- All spells share one range. Without a target the answer is nil.
     local outOfRange = not demo and Clean(C_Spell.IsSpellInRange(Core.SPELLS.W, "target")) == false
+    UI.SetDotLimit(demo and 0 or (Core.DotLimit(state, target, db.kills)))
     UI.Update(current, now, Hotkey, outOfRange, db.unlocked and "DRAG ME" or demo and "DEMO")
 end)
 

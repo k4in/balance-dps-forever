@@ -155,11 +155,11 @@ end
 ---------------------------------------------------------------- decision
 
 -- The moment the next spell can start, with the running cast counted as done.
-local function Project(s, now)
+local function Project(s, now, noDots)
     local sim = {
         t = math.max(now, s.gcdEnd), eclipse = s.eclipse, eclipseExp = s.eclipseExp,
         dots = { IS = s.dots.IS, MF = s.dots.MF }, dotDuration = s.dotDuration,
-        moonkin = s.moonkin, inCombat = s.inCombat,
+        moonkin = s.moonkin, inCombat = s.inCombat, noDots = noDots,
     }
     local cast = s.cast
     if cast then
@@ -182,6 +182,7 @@ local function Pick(sim)
     local n = Core.Eclipse(sim, sim.t)
     -- Opener: two Wraths before the pull
     if not sim.inCombat and n <= 2 then return "W" end
+    if sim.noDots then return n >= 1 and "SF" or "W" end
     local swarm = Core.DotRemaining(sim, "IS", sim.t)
     local moonfire = Core.DotRemaining(sim, "MF", sim.t)
     if swarm <= 0 then return "IS" end
@@ -206,9 +207,9 @@ local function Advance(sim, key)
     end
 end
 
--- The next spell and the one after it.
-function Core.Recommend(s, now)
-    local sim = Project(s, now)
+-- The next spell and the one after it. noDots: the target dies too soon for new DoTs.
+function Core.Recommend(s, now, noDots)
+    local sim = Project(s, now, noDots)
     local first = Pick(sim)
     Advance(sim, first)
     return first, Pick(sim)
@@ -216,8 +217,36 @@ end
 
 -- What the big and the small icon show: the running cast and the spell to press
 -- after it, or without a cast the next two spells.
-function Core.Display(s, now)
-    local first, second = Core.Recommend(s, now)
+function Core.Display(s, now, noDots)
+    local first, second = Core.Recommend(s, now, noDots)
     if Core.CastProgress(s, now) then return s.cast.key, first end
     return first, second
+end
+
+---------------------------------------------------------------- dying targets
+
+-- Health is hidden, so nothing here knows it. This only says below which share of
+-- health a new DoT no longer runs its full length; the game does the comparison.
+local BOSS_LIMIT = 0.07
+local DEFAULT_LIFE = { elite = 45, normal = 20 } -- seconds, until kills are known
+local KILLS_KEPT = 5
+
+function Core.LearnKill(kills, key, seconds)
+    local list = kills[key] or {}
+    kills[key] = list
+    table.insert(list, seconds)
+    if #list > KILLS_KEPT then table.remove(list, 1) end
+end
+
+-- target: { kind = "boss" | "elite" | "normal" | "player", key }. Returns the limit
+-- from 0 (always DoTs) to 1 (never) and the expected life in seconds.
+function Core.DotLimit(s, target, kills)
+    if target.kind == "player" then return 0 end
+    if target.kind == "boss" then return BOSS_LIMIT end
+    local list, life = kills[target.key], DEFAULT_LIFE[target.kind]
+    if list and #list > 0 then
+        life = 0
+        for _, seconds in ipairs(list) do life = life + seconds / #list end
+    end
+    return math.min(1, math.max(s.dotDuration.IS, s.dotDuration.MF) / life), life
 end
