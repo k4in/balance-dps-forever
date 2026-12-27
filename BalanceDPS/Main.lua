@@ -1,16 +1,15 @@
 -- Connects the game's events to Core and UI. Combat data the game hides
 -- ("secret values") is never touched: Clean() turns it into nil.
 local ADDON, ns = ...
-local Core, UI = ns.Core, ns.UI
+local Core, UI, Options = ns.Core, ns.UI, ns.Options
 
 local UPDATE_INTERVAL = 0.05
 local LOG_LIMIT = 5000
 
 local state = Core.NewState()
 local db
-local keyByName = {}     -- localized spell name -> key, so every rank counts
 local hotkeys = {}       -- key -> text on the icon
-local plates = {}        -- nameplate token -> dots table
+local plates = {}        -- nameplate frame -> dots table
 local dotsByGUID = {}    -- target GUID -> dots table, where the GUID is readable
 local sentDots           -- dots table of the target the last cast was sent at
 local currentCast        -- castGUID of the running cast
@@ -39,34 +38,32 @@ end
 local function KeyOf(spellID)
     spellID = Clean(spellID)
     local name = spellID and Clean(C_Spell.GetSpellName(spellID))
-    return name and keyByName[name]
+    return name and Core.KEY_BY_NAME[name]
 end
 
 ---------------------------------------------------------------- target
 
--- Inside instances the GUID of a creature is hidden. Its nameplate token stays
--- the same as long as the nameplate is visible, so that is the second way.
-local function TargetPlate()
-    local ok, plate = pcall(C_NamePlate.GetNamePlateForUnit, "target")
-    if not ok or not plate then return nil end
-    return Clean(plate.namePlateUnitToken) or Clean(plate.UnitFrame and plate.UnitFrame.unit)
+-- Inside instances the GUID of a creature is hidden. The nameplate frame belongs to
+-- the same creature as long as the nameplate is visible, so that is the second way.
+local function Plate(unit)
+    local ok, plate = pcall(C_NamePlate.GetNamePlateForUnit, unit)
+    return ok and Clean(plate) or nil
 end
 
 local function RememberTarget()
-    local guid = Clean(UnitGUID("target"))
-    local token = TargetPlate()
+    if not UnitExists("target") then return end
+    local guid, plate = Clean(UnitGUID("target")), Plate("target")
     if guid then dotsByGUID[guid] = state.dots end
-    if token then plates[token] = state.dots end
+    if plate then plates[plate] = state.dots end
 end
 
 local function OnTargetChanged()
-    if not UnitExists("target") then
-        state.dots = {}
-        return
+    local dots
+    if UnitExists("target") then
+        local guid, plate = Clean(UnitGUID("target")), Plate("target")
+        dots = guid and dotsByGUID[guid] or plate and plates[plate]
     end
-    local guid = Clean(UnitGUID("target"))
-    local token = TargetPlate()
-    state.dots = guid and dotsByGUID[guid] or token and plates[token] or {}
+    Core.OnTargetChanged(state, dots or {})
     RememberTarget()
 end
 
@@ -173,14 +170,13 @@ end
 local function StartDemo()
     local s = Core.NewState()
     s.dotDuration = state.dotDuration
-    demo = { state = s, busyUntil = GetTime() + 2, stopAt = GetTime() + 60 }
+    demo = { state = s, busyUntil = GetTime() + 1, stopAt = GetTime() + 60 }
 end
 
 local function StepDemo(now)
     local s = demo.state
     if now >= demo.stopAt then
-        demo = nil
-        Print("Demo finished.")
+        ns.Settings.ToggleDemo()
         return
     end
     if now < demo.busyUntil then return end
@@ -225,14 +221,14 @@ local function Diagnose()
     Add("insect swarm aura secret", function() return C_Secrets.ShouldSpellAuraBeSecret(Core.SPELLS.IS) end)
     Add("moonfire aura secret", function() return C_Secrets.ShouldSpellAuraBeSecret(Core.SPELLS.MF) end)
     Add("target guid", function() return UnitGUID("target") and "readable" end)
-    Add("target nameplate", TargetPlate)
+    Add("target nameplate", function() return Plate("target") and "found" end)
     Add("mana", function() return UnitPower("player", 0) end)
     Add("starfire cast time", function() return C_Spell.GetSpellInfo(Core.SPELLS.SF).castTime end)
     Add("starfire in range", function() return C_Spell.IsSpellInRange(Core.SPELLS.SF, "target") end)
     Add("form spell", function() return (select(4, GetShapeshiftFormInfo(GetShapeshiftForm()))) end)
     Add("nature's splendor known", function() return C_SpellBook.IsSpellKnown(Core.NATURES_SPLENDOR) end)
     Add("dot durations", function() return state.dotDuration.IS .. " / " .. state.dotDuration.MF end)
-    for _, key in ipairs({ "MK", "W", "SF", "IS", "MF", "HU" }) do
+    for _, key in ipairs({ "MK", "W", "SF", "IS", "MF" }) do
         Add(key, function()
             return (C_SpellBook.IsSpellKnown(Core.SPELLS[key]) and "known" or "UNKNOWN") .. ", key " .. (hotkeys[key] or "-")
         end)
@@ -261,18 +257,20 @@ function handlers.PLAYER_REGEN_ENABLED()
     Log("COMBAT_END")
 end
 
-handlers.PLAYER_TARGET_CHANGED = function()
+function handlers.PLAYER_TARGET_CHANGED()
     OnTargetChanged()
     ReadDots()
     Log("TARGET")
 end
 
 function handlers.NAME_PLATE_UNIT_ADDED(token)
-    if UnitExists("target") and TargetPlate() == token then plates[token] = state.dots end
+    local plate = Plate(token)
+    if plate and UnitExists("target") and Plate("target") == plate then plates[plate] = state.dots end
 end
 
 function handlers.NAME_PLATE_UNIT_REMOVED(token)
-    plates[token] = nil
+    local plate = Plate(token)
+    if plate then plates[plate] = nil end
 end
 
 function handlers.UNIT_SPELLCAST_SENT()
@@ -358,11 +356,8 @@ function handlers.ADDON_LOADED(name)
     BalanceDPSDB = BalanceDPSDB or {}
     db = BalanceDPSDB
     db.log = db.log or {}
-    for key, id in pairs(Core.SPELLS) do
-        local spellName = C_Spell.GetSpellName(id)
-        if spellName then keyByName[spellName] = key end
-    end
     UI.Create(db)
+    Options.CreateMinimapButton(db)
 
     local unitEvents = {
         UNIT_SPELLCAST_SENT = "player", UNIT_SPELLCAST_START = "player", UNIT_SPELLCAST_STOP = "player",
@@ -383,41 +378,76 @@ end
 frame:RegisterEvent("ADDON_LOADED")
 frame:SetScript("OnEvent", function(_, event, ...) handlers[event](...) end)
 
----------------------------------------------------------------- display loop
+---------------------------------------------------------------- settings
 
-local function HasEnemy()
-    return UnitExists("target") and UnitCanAttack("player", "target") and not UnitIsDead("target")
+local Settings = { MIN_SCALE = 0.5, MAX_SCALE = 3 }
+ns.Settings = Settings
+
+function Settings.Get() return db end
+function Settings.DemoRunning() return demo ~= nil end
+
+function Settings.SetHidden(hidden)
+    db.hidden = hidden or nil
+    Options.Refresh()
 end
 
-local elapsedTotal = 0
+function Settings.SetCombatOnly(combatOnly)
+    db.combatOnly = combatOnly or nil
+    Options.Refresh()
+end
+
+function Settings.SetUnlocked(unlocked)
+    db.unlocked = unlocked or nil
+    UI.SetLocked(not unlocked)
+    Options.Refresh()
+end
+
+function Settings.SetScale(scale)
+    db.scale = math.min(Settings.MAX_SCALE, math.max(Settings.MIN_SCALE, math.floor(scale * 10 + 0.5) / 10))
+    UI.ApplyPosition(db)
+    Options.Refresh()
+end
+
+function Settings.ResetPosition()
+    db.position = nil
+    UI.ApplyPosition(db)
+end
+
+function Settings.ToggleDemo()
+    if demo then demo = nil else StartDemo() end
+    Options.Refresh()
+end
+
+---------------------------------------------------------------- display loop
+
+local sinceUpdate = 0
 frame:SetScript("OnUpdate", function(_, elapsed)
-    elapsedTotal = elapsedTotal + elapsed
-    if elapsedTotal < UPDATE_INTERVAL or not db then return end
-    elapsedTotal = 0
+    if not db then return end
     local now = GetTime()
     if demo then StepDemo(now) end
-    if demo then
-        UI.SetShown(true)
-        UI.Update(demo.state, now, Hotkey, false, "DEMO")
-        return
-    end
-    local shown = db.unlocked or active and not db.hidden and HasEnemy()
-    UI.SetShown(shown)
+    local shown = demo or db.unlocked
+        or active and not db.hidden and (state.inCombat or not db.combatOnly)
+    UI.SetShown(shown and true or false)
     if not shown then return end
-    -- All single target spells share one range.
-    local outOfRange = Clean(C_Spell.IsSpellInRange(Core.SPELLS.W, "target")) == false
-    UI.Update(state, now, Hotkey, outOfRange, state.aoe and "AOE")
+
+    local current = demo and demo.state or state
+    UI.SetCast(Core.CastProgress(current, now)) -- every frame, so that it moves smoothly
+    sinceUpdate = sinceUpdate + elapsed
+    if sinceUpdate < UPDATE_INTERVAL then return end
+    sinceUpdate = 0
+    -- All spells share one range. Without a target the answer is nil.
+    local outOfRange = not demo and Clean(C_Spell.IsSpellInRange(Core.SPELLS.W, "target")) == false
+    UI.Update(current, now, Hotkey, outOfRange, db.unlocked and "DRAG ME" or demo and "DEMO")
 end)
 
 ---------------------------------------------------------------- commands
 
 local commands = {
-    unlock = function() db.unlocked = true UI.SetLocked(false) Print("Drag the icon, then /bdps lock.") end,
-    lock = function() db.unlocked = nil UI.SetLocked(true) Print("Locked.") end,
-    reset = function() db.position, db.scale = nil, nil UI.ApplyPosition(db) end,
-    toggle = function() db.hidden = not db.hidden or nil Print(db.hidden and "Hidden." or "Shown.") end,
-    aoe = function() state.aoe = not state.aoe Print(state.aoe and "AoE: Hurricane." or "Single target.") end,
-    demo = function() if demo then demo = nil else StartDemo() end end,
+    unlock = function() Settings.SetUnlocked(true) end,
+    lock = function() Settings.SetUnlocked(false) end,
+    reset = Settings.ResetPosition,
+    toggle = function() Settings.SetHidden(not db.hidden) end,
+    demo = Settings.ToggleDemo,
     diag = Diagnose,
     log = function()
         db.logging = not db.logging or nil
@@ -426,9 +456,7 @@ local commands = {
     end,
     scale = function(value)
         value = tonumber(value)
-        if not value or value < 0.5 or value > 3 then return Print("/bdps scale 0.5 to 3") end
-        db.scale = value
-        UI.ApplyPosition(db)
+        if value then Settings.SetScale(value) else Print("/bdps scale 0.5 to 3") end
     end,
     splendor = function(value)
         if value == "on" then db.splendor = true elseif value == "off" then db.splendor = false else db.splendor = nil end
@@ -440,9 +468,11 @@ local commands = {
 SLASH_BALANCEDPS1 = "/bdps"
 SlashCmdList.BALANCEDPS = function(message)
     local command, value = message:lower():match("^(%S*)%s*(.-)$")
-    if commands[command] then
+    if command == "" then
+        Options.Toggle()
+    elseif commands[command] then
         commands[command](value)
     else
-        Print("/bdps unlock | lock | reset | scale 1.2 | toggle | aoe | demo | diag | log | splendor on/off/auto")
+        Print("/bdps opens the options. Also: unlock | lock | reset | scale 1.2 | toggle | demo | diag | log | splendor on/off/auto")
     end
 end

@@ -6,8 +6,12 @@ local Core = {}
 ns.Core = Core
 
 -- Short keys used everywhere: MK Moonkin Form, W Wrath, SF Starfire,
--- IS Insect Swarm, MF Moonfire, HU Hurricane. Max ranks only.
-Core.SPELLS = { MK = 24858, W = 9912, SF = 25298, IS = 24977, MF = 9835, HU = 17402 }
+-- IS Insect Swarm, MF Moonfire. Max ranks only.
+Core.SPELLS = { MK = 24858, W = 9912, SF = 25298, IS = 24977, MF = 9835 }
+-- By name, so that a cast of any rank is tracked.
+Core.KEY_BY_NAME = {
+    ["Moonkin Form"] = "MK", Wrath = "W", Starfire = "SF", ["Insect Swarm"] = "IS", Moonfire = "MF",
+}
 Core.ECLIPSE = 408255
 Core.NATURES_SPLENDOR = 1223083
 
@@ -33,10 +37,10 @@ function Core.NewState()
         eclipse = 0, eclipseExp = 0,
         dots = {},           -- expiry per spell on the current target: { IS = t, MF = t }
         gcdEnd = 0,
-        cast = nil,          -- { key, endT }
+        cast = nil,          -- { key, startT, endT }
         pending = {},        -- casts that may still be resisted
         dotDuration = { IS = 12, MF = 12 },
-        moonkin = true, inCombat = false, aoe = false,
+        moonkin = true, inCombat = false,
         grouped = false,     -- others may be casting at the same target
     }
 end
@@ -71,7 +75,7 @@ end
 -- The player started a cast. duration is the real cast time, or nil when unknown.
 function Core.OnCastStart(s, key, now, duration)
     s.gcdEnd = now + GCD
-    s.cast = { key = key, endT = now + (duration or GCD) }
+    s.cast = { key = key, startT = now, endT = now + (duration or GCD) }
     if key == "SF" and duration and duration <= STARFIRE_CAST_SANE then
         -- The cast time shows whether Eclipse was really up.
         local n = Core.Eclipse(s, now)
@@ -81,6 +85,20 @@ function Core.OnCastStart(s, key, now, duration)
             s.eclipse = 0
         end
     end
+end
+
+-- How far the running cast is, 0 to 1, or nil without one.
+function Core.CastProgress(s, now)
+    local cast = s.cast
+    -- The end is grace for lag; after that the stop event got lost.
+    if not cast or now > cast.endT + 1 then return nil end
+    return math.min(1, math.max(0, (now - cast.startT) / (cast.endT - cast.startT)))
+end
+
+-- Resists of the old target are no longer reported.
+function Core.OnTargetChanged(s, dots)
+    s.dots = dots
+    s.pending = {}
 end
 
 function Core.OnCastStop(s)
@@ -141,7 +159,7 @@ local function Project(s, now)
     local sim = {
         t = math.max(now, s.gcdEnd), eclipse = s.eclipse, eclipseExp = s.eclipseExp,
         dots = { IS = s.dots.IS, MF = s.dots.MF }, dotDuration = s.dotDuration,
-        moonkin = s.moonkin, inCombat = s.inCombat, aoe = s.aoe,
+        moonkin = s.moonkin, inCombat = s.inCombat,
     }
     local cast = s.cast
     if cast then
@@ -161,7 +179,6 @@ end
 
 local function Pick(sim)
     if not sim.moonkin then return "MK" end
-    if sim.aoe then return "HU" end
     local n = Core.Eclipse(sim, sim.t)
     -- Opener: two Wraths before the pull
     if not sim.inCombat and n <= 2 then return "W" end
@@ -183,8 +200,6 @@ local function Advance(sim, key)
     elseif key == "SF" then
         sim.t = start + StarfireCast(sim)
         SpendEclipse(sim, sim.t)
-    elseif key == "HU" then
-        sim.t = start + 10
     else
         sim.t = start + GCD
         if key == "MK" then sim.moonkin = true else sim.dots[key] = start + sim.dotDuration[key] end

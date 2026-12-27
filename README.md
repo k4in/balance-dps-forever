@@ -1,8 +1,8 @@
 # Balance DPS
 
-WoW-Forever-Addon für Balance-Druiden auf Level 60. Es zeigt den nächsten Spell an und drückt nichts selbst.
+WoW-Forever-Addon für Balance-Druiden auf Level 60. Es zeigt den nächsten Spell für ein einzelnes Ziel an und drückt nichts selbst. Unterstützt wird nur der englische Client.
 
-- **Großes Icon:** nächster Spell, unten rechts das Tastenkürzel. Rot heißt außer Reichweite.
+- **Großes Icon:** nächster Spell, unten rechts das Tastenkürzel. Rot heißt außer Reichweite. Während eines Casts wird es von links nach rechts dunkel.
 - **Kleines Icon rechts:** übernächster Spell
 - **Untere Reihe:** Eclipse (Restzeit oben links, Stacks unten rechts), Insect Swarm, Moonfire
 
@@ -28,14 +28,16 @@ ln -s /pfad/zum/repo/BalanceDPS "/pfad/zu/World of Warcraft/<Forever-Ordner>/Int
 
 Grundlage ist die [MythicSim-Rotation](https://mythicsim.com/wow-forever/sim?spec=balance-druid). Nicht enthalten: Innervate, Elune's Light und alle Regeln zur Restkampfzeit. Mana und Lebenspunkte des Bosses sind für Addons im Kampf nicht lesbar.
 
-## Befehle
+## Optionen
+
+Ein Klick auf den Minimap-Button oder `/bdps` öffnet die Optionen: ein- und ausblenden, immer oder nur im Kampf anzeigen, Größe, Verschieben und Demo.
 
 | Befehl | Wirkung |
 |---|---|
+| `/bdps` | Optionen öffnen |
 | `/bdps unlock`, `/bdps lock` | Anzeige verschieben, fixieren |
-| `/bdps scale 1.2`, `/bdps reset` | Größe ändern, zurücksetzen |
+| `/bdps scale 1.2`, `/bdps reset` | Größe ändern, Position zurücksetzen |
 | `/bdps toggle` | ein- und ausblenden |
-| `/bdps aoe` | Hurricane-Modus an/aus, auch als Makro nutzbar |
 | `/bdps demo` | 60 Sekunden simulierter Kampf |
 | `/bdps diag` | zeigt, welche Daten das Spiel lesen lässt |
 | `/bdps log` | Aufzeichnung starten/stoppen |
@@ -48,6 +50,7 @@ Das Spiel versteckt Buffs und Debuffs im Kampf vor Addons. Eclipse und DoTs werd
 - Ein Wrath gibt 2 Eclipse-Stacks (maximal 4, 15 s), ein Starfire verbraucht einen.
 - Die Castzeit von Starfire verrät, ob Eclipse wirklich aktiv war, und korrigiert die Anzeige.
 - Resists auf dem Ziel nehmen DoTs zurück, außerhalb von Gruppen auch Eclipse.
+- DoTs werden pro Ziel gemerkt. In Instanzen klappt das nur, solange die Nameplate des Ziels sichtbar bleibt.
 
 ## Testen
 

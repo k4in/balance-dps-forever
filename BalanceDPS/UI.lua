@@ -7,6 +7,7 @@ local UI = {}
 ns.UI = UI
 
 local BIG, SMALL, ROW, GAP = 64, 36, 30, 4
+local SWEEP_ALPHA, SWEEP_EDGE = 0.7, 16 -- the dark cast sweep and its soft front
 local FONT = STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF"
 
 local root, nextIcon, afterIcon, eclipseIcon, swarmIcon, moonfireIcon
@@ -66,6 +67,14 @@ function UI.Create(db)
     nextIcon.hotkey = CreateText(nextIcon, 16, "BOTTOMRIGHT", -2, 2)
     nextIcon.label = CreateText(nextIcon, 11, "TOPLEFT", 2, -2)
 
+    nextIcon.sweep = nextIcon:CreateTexture(nil, "ARTWORK", nil, 1)
+    nextIcon.sweep:SetColorTexture(0, 0, 0, SWEEP_ALPHA)
+    nextIcon.sweep:SetPoint("TOPLEFT")
+    nextIcon.sweep:SetPoint("BOTTOMLEFT")
+    nextIcon.edge = nextIcon:CreateTexture(nil, "ARTWORK", nil, 1)
+    nextIcon.edge:SetColorTexture(1, 1, 1, 1)
+    nextIcon.edge:SetGradient("HORIZONTAL", CreateColor(0, 0, 0, SWEEP_ALPHA), CreateColor(0, 0, 0, 0))
+
     afterIcon = CreateIcon(root, SMALL)
     afterIcon:SetPoint("TOPLEFT", nextIcon, "TOPRIGHT", GAP, 0)
     afterIcon:SetAlpha(0.8)
@@ -107,7 +116,22 @@ function UI.SetShown(shown)
     root:SetShown(shown)
 end
 
--- outOfRange tints the icon red; label is "AOE", "DEMO" or empty.
+-- Darkens the big icon from left to right while a spell is cast; all dark means done.
+-- progress is 0 to 1, or nil without a cast.
+function UI.SetCast(progress)
+    local front = (progress or 0) * (BIG + SWEEP_EDGE)
+    local solid = math.min(BIG, math.max(0, front - SWEEP_EDGE))
+    local edge = math.min(BIG, front) - solid
+    nextIcon.sweep:SetShown(solid > 0)
+    nextIcon.edge:SetShown(edge > 0)
+    if solid > 0 then nextIcon.sweep:SetWidth(solid) end
+    if edge > 0 then
+        nextIcon.edge:SetSize(edge, BIG)
+        nextIcon.edge:SetPoint("TOPLEFT", solid, 0)
+    end
+end
+
+-- outOfRange tints the icon red; label is "DEMO", "DRAG ME" or empty.
 function UI.Update(state, now, hotkey, outOfRange, label)
     local first, second = Core.Recommend(state, now)
     SetSpell(nextIcon, first)

@@ -94,6 +94,19 @@ Core.OnCastStart(s, "SF", 103, 2.5)
 check("fast Starfire: Eclipse", (Core.Eclipse(s, 103)), 1)
 Core.OnCastStop(s)
 check("cancelled cast keeps stacks", (Core.Eclipse(s, 103)), 1)
+check("no cast, no progress", Core.CastProgress(s, 103), nil)
+Core.OnCastStart(s, "SF", 104, 2.5)
+check("cast progress", Core.CastProgress(s, 105.25), 0.5)
+check("cast progress ends full", Core.CastProgress(s, 107), 1)
+check("lost stop event", Core.CastProgress(s, 108), nil)
+
+s = fight()
+s.dots.IS = nil
+local old = s.dots
+Core.OnCastSuccess(s, "IS", 100)
+Core.OnTargetChanged(s, {})
+check("resist on the new target is not ours", Core.OnTargetCombat(s, "RESIST", 8, 100.1), nil)
+check("old target keeps its DoT", old.IS, 112)
 
 ---------------------------------------------------------------- mocked client
 local now, rng
@@ -105,11 +118,11 @@ Secret.__lt, Secret.__le, Secret.__eq, Secret.__concat, Secret.__len, Secret.__u
 local function secret() return setmetatable({}, Secret) end
 
 local NAMES = { [24858] = "Moonkin Form", [9912] = "Wrath", [25298] = "Starfire", [24977] = "Insect Swarm",
-    [9835] = "Moonfire", [17402] = "Hurricane", [408255] = "Eclipse" }
+    [9835] = "Moonfire", [408255] = "Eclipse" }
 local SLOTS = { [73] = 9912, [74] = 25298, [61] = 24977, [62] = 9835 } -- Moonkin page and first extra bar
 
-local function widget()
-    local w = { scripts = {}, events = {}, shown = true }
+local function widget(name)
+    local w = { name = name, scripts = {}, events = {}, shown = true }
     return setmetatable(w, { __index = function(_, method)
         if method == "CreateTexture" or method == "CreateFontString" then return function() return widget() end end
         if method == "SetScript" then return function(self, name, fn) self.scripts[name] = fn end end
@@ -118,6 +131,13 @@ local function widget()
         if method == "SetText" then return function(self, t) self.text = t end end
         if method == "SetShown" then return function(self, v) self.shown = v end end
         if method == "SetTexture" then return function(self, t) self.id = t end end
+        if method == "IsShown" then return function(self) return self.shown end end
+        if method == "Hide" then return function(self) self.shown = false end end
+        if method == "SetChecked" then return function(self, v) self.checked = v end end
+        if method == "GetChecked" then return function(self) return self.checked end end
+        if method == "SetWidth" then return function(self, v) self.width = v end end
+        if method == "GetWidth" or method == "GetEffectiveScale" then return function() return 1 end end
+        if method == "GetCenter" then return function() return 0, 0 end end
         if method:match("^Get") then return function() return "CENTER", nil, "CENTER", 0, 0 end end
         return function() end
     end })
@@ -125,12 +145,14 @@ end
 
 local function newClient(opt)
     now = 1000
-    local c = { frames = {}, target = "boss", combat = false, form = 0, casting = nil, printed = {} }
+    local c = { frames = {}, target = "boss", combat = false, form = 0, casting = nil, printed = {}, plates = { boss = {}, add = {} } }
     local env = {
         issecretvalue = function(v) return rawequal(getmetatable(v), Secret) end,
         GetTime = function() return now end,
-        CreateFrame = function() local w = widget() table.insert(c.frames, w) return w end,
-        UIParent = {}, SlashCmdList = {},
+        CreateFrame = function(_, name) local w = widget(name) table.insert(c.frames, w) return w end,
+        UIParent = {}, SlashCmdList = {}, UISpecialFrames = {}, Minimap = widget(), GameTooltip = widget(),
+        CreateColor = function() return {} end,
+        GetCursorPosition = function() return 0, 10 end,
         print = function(...) table.insert(c.printed, table.concat({ ... }, " ")) end,
         wipe = function(t) for k in pairs(t) do t[k] = nil end end,
         C_Timer = { After = function() end },
@@ -150,8 +172,10 @@ local function newClient(opt)
             end,
             GetAuraDataBySpellName = function() if c.combat then error("secret aura") end return nil end,
         },
-        C_NamePlate = { GetNamePlateForUnit = function()
-            return c.target and not opt.noPlates and { namePlateUnitToken = "nameplate-" .. c.target } or nil
+        C_NamePlate = { GetNamePlateForUnit = function(unit)
+            -- One frame per nameplate; c.plates maps a creature to its frame.
+            local creature = unit == "target" and c.target or unit:match("^nameplate%-(.+)")
+            return not opt.noPlates and creature and c.plates[creature] or nil
         end },
         UnitGUID = function() if opt.instance then return secret() end return c.target end,
         UnitExists = function() return c.target ~= nil end,
@@ -176,7 +200,7 @@ local function newClient(opt)
     setmetatable(env, { __index = _G })
     c.env = env
     c.ns = {}
-    for _, file in ipairs({ "Core.lua", "UI.lua", "Main.lua" }) do
+    for _, file in ipairs({ "Core.lua", "UI.lua", "Options.lua", "Main.lua" }) do
         setfenv(assert(loadfile("BalanceDPS/" .. file)), env)("BalanceDPS", c.ns)
     end
     c.main = c.frames[1]
@@ -323,53 +347,151 @@ suite("raid instance, hidden GUIDs", { length = 180, resist = 0.09, instance = t
 suite("no nameplates, STOP before SUCCESS", { length = 180, resist = 0.09, instance = true, noPlates = true, stopFirst = true }, { wrong = 0.02, uptime = 0.85 })
 suite("raid with 10 other casters", { length = 180, resist = 0.09, instance = true, splendor = true, raid = 10 }, { wrong = 0.07, uptime = 0.85 })
 
----------------------------------------------------------------- behaviour in the client
-for _, instance in ipairs({ false, true }) do
-    local c = newClient({ instance = instance })
+---------------------------------------------------------------- target changes
+local function combatClient(opt)
+    local c = newClient(opt)
     c.form = 1
     c.fire("UPDATE_SHAPESHIFT_FORM")
     c.combat = true
     c.fire("PLAYER_REGEN_DISABLED")
-    local function cast(id)
+    function c.cast(id)
         c.fire("UNIT_SPELLCAST_SENT", "player", "x", "g", id)
         c.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", id)
+        now = now + 1.5
     end
-    cast(24977)
-    now = now + 2
-    c.target = "add"
-    c.fire("PLAYER_TARGET_CHANGED")
-    check("new target needs DoTs", c.tick(), "IS")
-    c.target = "boss"
-    c.fire("PLAYER_TARGET_CHANGED")
-    check("old target remembered, instance " .. tostring(instance), c.tick(), "MF")
-    c.target = nil
-    c.fire("PLAYER_TARGET_CHANGED")
-    check("hidden without target", c.tick(), nil)
+    function c.select(target)
+        c.target = target
+        c.fire("PLAYER_TARGET_CHANGED")
+    end
+    function c.remaining(key)
+        c.tick()
+        return math.floor(Core.DotRemaining(c.state, key, now) + 0.5)
+    end
+    return c
+end
+local SWARM, MOONFIRE = Core.SPELLS.IS, Core.SPELLS.MF
+
+for _, instance in ipairs({ false, true }) do
+    local where = instance and " (instance)" or " (open world)"
+    local c = combatClient({ instance = instance })
+    c.cast(SWARM) c.cast(MOONFIRE)
+    check("both DoTs up" .. where, c.tick(), "W")
+    c.select("add")
+    check("add has no DoTs" .. where, c.tick(), "IS")
+    c.cast(SWARM)
+    check("add needs Moonfire" .. where, c.tick(), "MF")
+    c.select("boss")
+    check("boss Swarm kept running" .. where, c.remaining("IS"), 8)
+    check("boss Moonfire kept running" .. where, c.remaining("MF"), 9)
+    c.select("add")
+    check("add keeps only its Swarm" .. where, c.tick(), "MF")
+    c.select(nil)
+    check("shown without target" .. where, c.tick() ~= nil, true)
+    check("no timers without target" .. where, c.remaining("IS"), 0)
+    now = now + 9
+    c.select("boss")
+    check("DoTs ran out while away" .. where, c.tick(), "IS")
 end
 
+do -- The game reuses nameplate frames for other creatures.
+    local c = combatClient({ instance = true })
+    c.cast(SWARM)
+    c.select(nil)
+    c.fire("NAME_PLATE_UNIT_REMOVED", "nameplate-boss")
+    c.plates.new, c.plates.boss = c.plates.boss, nil
+    c.fire("NAME_PLATE_UNIT_ADDED", "nameplate-new")
+    c.select("new")
+    check("reused nameplate starts clean", c.tick(), "IS")
+end
+
+do -- The nameplate appears only after the target got its DoT.
+    local c = combatClient({ instance = true })
+    local plate = c.plates.boss
+    c.plates.boss = nil
+    c.select("boss")
+    c.cast(SWARM)
+    c.plates.boss = plate
+    c.fire("NAME_PLATE_UNIT_ADDED", "nameplate-boss")
+    c.select("add")
+    c.select("boss")
+    check("late nameplate", c.tick(), "MF")
+end
+
+---------------------------------------------------------------- display and options
 do
     local c = newClient({})
     c.form = 1
     c.fire("UPDATE_SHAPESHIFT_FORM")
     c.tick()
-    local found
-    for _, w in ipairs(c.frames) do if rawget(w, "hotkey") then found = w.hotkey.text end end
-    check("hotkey from the Moonkin bar", found, "1")
-    for _, command in ipairs({ "", "unlock", "lock", "scale 1.2", "scale x", "reset", "aoe", "aoe", "diag", "log", "splendor on", "splendor auto", "toggle", "toggle" }) do
-        c.env.SlashCmdList.BALANCEDPS(command)
+    local function find(name) for _, w in ipairs(c.frames) do if rawget(w, "name") == name then return w end end end
+    local icon
+    for _, w in ipairs(c.frames) do if rawget(w, "hotkey") then icon = w end end
+    local root, slash, db = find("BalanceDPSFrame"), c.env.SlashCmdList.BALANCEDPS, c.env.BalanceDPSDB
+    check("hotkey from the Moonkin bar", icon.hotkey.text, "1")
+
+    check("shown out of combat by default", root.shown, true)
+    c.ns.Settings.SetCombatOnly(true) c.tick()
+    check("only in fight: hidden", root.shown, false)
+    c.fire("PLAYER_REGEN_DISABLED") c.tick()
+    check("only in fight: shown", root.shown, true)
+    c.fire("PLAYER_REGEN_ENABLED")
+    c.ns.Settings.SetCombatOnly(false)
+    slash("toggle") c.tick()
+    check("toggle hides", root.shown, false)
+    slash("unlock") c.tick()
+    check("unlocked is always shown", root.shown, true)
+    slash("lock") slash("toggle") c.tick()
+    check("toggle shows", root.shown, true)
+
+    c.casting = { t = now, e = now + 2 }
+    c.fire("UNIT_SPELLCAST_START", "player", "x", Core.SPELLS.W)
+    now = now + 1 c.tick()
+    check("cast darkens half the icon", math.abs(icon.sweep.width - 24) < 0.01 and icon.sweep.shown, true)
+    c.fire("UNIT_SPELLCAST_INTERRUPTED", "player", "x", Core.SPELLS.W)
+    c.tick()
+    check("interrupted cast clears the icon", icon.sweep.shown or icon.edge.shown, false)
+
+    local minimap = find("BalanceDPSMinimapButton")
+    check("no window before the click", find("BalanceDPSOptions"), nil)
+    minimap.scripts.OnClick(minimap)
+    local window = find("BalanceDPSOptions")
+    check("minimap button opens the options", window.shown, true)
+    minimap.scripts.OnClick(minimap)
+    check("and closes them", window.shown, false)
+    minimap.scripts.OnDragStart(minimap)
+    minimap.scripts.OnUpdate(minimap)
+    minimap.scripts.OnDragStop(minimap)
+    check("minimap button dragged to the top", math.floor(db.minimapAngle + 0.5), 90)
+
+    -- Every control of the window
+    for _, w in ipairs(c.frames) do
+        if w.scripts.OnClick and w ~= minimap then w.scripts.OnClick(w) end
+        if w.scripts.OnValueChanged then w.scripts.OnValueChanged(w, 1.4499, true) end
     end
+    check("slider sets the scale", db.scale, 1.4)
+    check("buttons unlock and start the demo", db.unlocked and c.ns.Settings.DemoRunning(), true)
+    slash("demo") slash("lock")
+    for _, command in ipairs({ "", "scale 9", "scale x", "reset", "unknown", "diag", "log", "splendor on", "splendor auto" }) do
+        slash(command)
+    end
+    check("scale is limited", db.scale, 3)
     c.combat = true
-    c.env.SlashCmdList.BALANCEDPS("diag")
+    slash("diag")
     local text = table.concat(c.printed, "\n")
     check("diag reports hidden mana", text:find("mana = SECRET", 1, true) ~= nil, true)
     check("diag has no errors", text:find("ERROR", 1, true), nil)
-    c.env.SlashCmdList.BALANCEDPS("demo")
-    local seen = {}
-    for _ = 1, 650 do now = now + 0.1 local key = c.tick() if key then seen[key] = true end end
-    check("demo shows the rotation", seen.W and seen.SF and seen.IS and seen.MF, true)
-    check("demo ends", c.printed[#c.printed]:find("Demo finished", 1, true) ~= nil, true)
 
-    check("hidden for other classes", newClient({ class = "MAGE" }).tick(), nil)
+    db.hidden, db.combatOnly = nil, nil
+    slash("demo")
+    local seen = {}
+    for _ = 1, 590 do now = now + 0.1 local key = c.tick() if key then seen[key] = true end end
+    check("demo shows the rotation", seen.W and seen.SF and seen.IS and seen.MF, true)
+    check("demo still running", c.ns.Settings.DemoRunning(), true)
+    now = now + 2 c.tick()
+    check("demo ends", c.ns.Settings.DemoRunning(), false)
+
+    local mage = newClient({ class = "MAGE" })
+    check("hidden for other classes", mage.tick(), nil)
 end
 
 print(("%d checks, %d failed"):format(checks, failures))
