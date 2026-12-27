@@ -135,6 +135,8 @@ local function widget(name)
         if method == "Hide" then return function(self) self.shown = false end end
         if method == "SetChecked" then return function(self, v) self.checked = v end end
         if method == "GetChecked" then return function(self) return self.checked end end
+        if method == "SetFont" then return function(self, _, size) self.fontSize = size end end
+        if method == "GetStringWidth" then return function(self) return #self.text * self.fontSize * 0.6 end end
         if method == "SetWidth" then return function(self, v) self.width = v end end
         if method == "GetWidth" or method == "GetEffectiveScale" then return function() return 1 end end
         if method == "GetCenter" then return function() return 0, 0 end end
@@ -425,9 +427,19 @@ do
     c.tick()
     local function find(name) for _, w in ipairs(c.frames) do if rawget(w, "name") == name then return w end end end
     local icon
-    for _, w in ipairs(c.frames) do if rawget(w, "hotkey") then icon = w end end
+    local after
+    for _, w in ipairs(c.frames) do
+        if rawget(w, "hotkey") then if rawget(w, "sweep") then icon = w else after = w end end
+    end
     local root, slash, db = find("BalanceDPSFrame"), c.env.SlashCmdList.BALANCEDPS, c.env.BalanceDPSDB
     check("hotkey from the Moonkin bar", icon.hotkey.text, "1")
+    check("big hotkey", icon.hotkey.fontSize, 32)
+    check("hotkey of the spell after", after.hotkey.text, "1")
+    c.fire("PLAYER_REGEN_DISABLED") c.tick()
+    check("long hotkey", icon.hotkey.text, "SHIFT-E")
+    check("long hotkey fits the icon", icon.hotkey:GetStringWidth() <= 62, true)
+    check("spell without a key", after.hotkey.text, "")
+    c.fire("PLAYER_REGEN_ENABLED")
 
     check("shown out of combat by default", root.shown, true)
     c.ns.Settings.SetCombatOnly(true) c.tick()

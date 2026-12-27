@@ -1,12 +1,13 @@
--- The display: big icon (next spell), small icon (the one after), and a row with
--- Eclipse stacks, Insect Swarm and Moonfire timers.
+-- The display: the next spell big in the middle, Moonfire above Insect Swarm on the
+-- left, the spell after the next above Eclipse on the right.
 local _, ns = ...
 local Core = ns.Core
 
 local UI = {}
 ns.UI = UI
 
-local BIG, SMALL, ROW, GAP = 64, 36, 30, 4
+local BIG, SMALL, GAP = 64, 30, 4
+local BIG_KEY, SMALL_KEY = 32, 16 -- font size of the hotkeys
 local SWEEP_ALPHA, SWEEP_EDGE = 0.7, 16 -- the dark cast sweep and its soft front
 local FONT = STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF"
 
@@ -38,6 +39,19 @@ local function SetSpell(icon, key)
     icon.texture:SetTexture(C_Spell.GetSpellTexture(Core.SPELLS[key]))
 end
 
+-- Long keys like SHIFT-E get a smaller font, so that they stay inside the icon.
+local function SetHotkey(icon, key, size, fontSize)
+    key = key or ""
+    if icon.hotkeyText == key then return end
+    icon.hotkeyText = key
+    icon.hotkey:SetFont(FONT, fontSize, "OUTLINE")
+    icon.hotkey:SetText(key)
+    local width = icon.hotkey:GetStringWidth()
+    if width > size - 2 then
+        icon.hotkey:SetFont(FONT, math.max(8, math.floor(fontSize * (size - 2) / width)), "OUTLINE")
+    end
+end
+
 local function SetTimer(icon, remaining)
     if remaining > 0 then
         icon.timer:SetText(remaining < 3 and string.format("%.1f", remaining) or string.format("%d", remaining))
@@ -51,7 +65,7 @@ end
 
 function UI.Create(db)
     root = CreateFrame("Frame", "BalanceDPSFrame", UIParent)
-    root:SetSize(BIG + GAP + SMALL, BIG + GAP + ROW)
+    root:SetSize(SMALL + GAP + BIG + GAP + SMALL, BIG)
     root:SetClampedToScreen(true)
     root:SetMovable(true)
     root:RegisterForDrag("LeftButton")
@@ -63,8 +77,8 @@ function UI.Create(db)
     end)
 
     nextIcon = CreateIcon(root, BIG)
-    nextIcon:SetPoint("TOPLEFT")
-    nextIcon.hotkey = CreateText(nextIcon, 16, "BOTTOMRIGHT", -2, 2)
+    nextIcon:SetPoint("CENTER")
+    nextIcon.hotkey = CreateText(nextIcon, BIG_KEY, "BOTTOMRIGHT", -1, 1)
     nextIcon.label = CreateText(nextIcon, 11, "TOPLEFT", 2, -2)
 
     nextIcon.sweep = nextIcon:CreateTexture(nil, "ARTWORK", nil, 1)
@@ -75,26 +89,27 @@ function UI.Create(db)
     nextIcon.edge:SetColorTexture(1, 1, 1, 1)
     nextIcon.edge:SetGradient("HORIZONTAL", CreateColor(0, 0, 0, SWEEP_ALPHA), CreateColor(0, 0, 0, 0))
 
-    afterIcon = CreateIcon(root, SMALL)
-    afterIcon:SetPoint("TOPLEFT", nextIcon, "TOPRIGHT", GAP, 0)
-    afterIcon:SetAlpha(0.8)
-
-    local function RowIcon(index)
-        local icon = CreateIcon(root, ROW)
-        icon:SetPoint("TOPLEFT", nextIcon, "BOTTOMLEFT", (index - 1) * (ROW + GAP), -GAP)
-        icon.timer = CreateText(icon, 13, "CENTER", 0, 0)
+    -- Two small icons on each side, as high as the big one.
+    local function SideIcon(side, row)
+        local icon = CreateIcon(root, SMALL)
+        icon:SetPoint("TOP" .. side, 0, -row * (SMALL + GAP))
         return icon
     end
-    eclipseIcon = RowIcon(1)
+    moonfireIcon = SideIcon("LEFT", 0)
+    swarmIcon = SideIcon("LEFT", 1)
+    afterIcon = SideIcon("RIGHT", 0)
+    eclipseIcon = SideIcon("RIGHT", 1)
+
+    SetSpell(moonfireIcon, "MF")
+    moonfireIcon.timer = CreateText(moonfireIcon, 13, "CENTER", 0, 0)
+    SetSpell(swarmIcon, "IS")
+    swarmIcon.timer = CreateText(swarmIcon, 13, "CENTER", 0, 0)
+    afterIcon:SetAlpha(0.8)
+    afterIcon.hotkey = CreateText(afterIcon, SMALL_KEY, "BOTTOMRIGHT", 0, 1)
     eclipseIcon.texture:SetTexture(C_Spell.GetSpellTexture(Core.ECLIPSE))
+    eclipseIcon.timer = CreateText(eclipseIcon, 13, "TOPLEFT", 1, -1)
     eclipseIcon.stacks = CreateText(eclipseIcon, 12, "BOTTOMRIGHT", 1, 0)
     eclipseIcon.stacks:SetTextColor(1, 0.82, 0)
-    eclipseIcon.timer:ClearAllPoints()
-    eclipseIcon.timer:SetPoint("TOPLEFT", 1, -1)
-    swarmIcon = RowIcon(2)
-    SetSpell(swarmIcon, "IS")
-    moonfireIcon = RowIcon(3)
-    SetSpell(moonfireIcon, "MF")
 
     UI.ApplyPosition(db)
     UI.SetLocked(not db.unlocked)
@@ -136,7 +151,8 @@ function UI.Update(state, now, hotkey, outOfRange, label)
     local first, second = Core.Recommend(state, now)
     SetSpell(nextIcon, first)
     SetSpell(afterIcon, second)
-    nextIcon.hotkey:SetText(hotkey(first) or "")
+    SetHotkey(nextIcon, hotkey(first), BIG, BIG_KEY)
+    SetHotkey(afterIcon, hotkey(second), SMALL, SMALL_KEY)
     nextIcon.label:SetText(label or "")
     if outOfRange then
         nextIcon.texture:SetVertexColor(1, 0.35, 0.35)
