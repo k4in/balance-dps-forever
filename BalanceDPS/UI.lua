@@ -1,5 +1,6 @@
 -- The display: the next spell big in the middle, Moonfire above Insect Swarm on the
--- left, the spell after the next above Eclipse on the right.
+-- left, the spell after it above Eclipse on the right. During a cast the big icon
+-- is that cast, and the small one the spell to press next.
 local _, ns = ...
 local Core = ns.Core
 
@@ -104,7 +105,6 @@ function UI.Create(db)
     moonfireIcon.timer = CreateText(moonfireIcon, 13, "CENTER", 0, 0)
     SetSpell(swarmIcon, "IS")
     swarmIcon.timer = CreateText(swarmIcon, 13, "CENTER", 0, 0)
-    afterIcon:SetAlpha(0.8)
     afterIcon.hotkey = CreateText(afterIcon, SMALL_KEY, "BOTTOMRIGHT", 0, 1)
     eclipseIcon.texture:SetTexture(C_Spell.GetSpellTexture(Core.ECLIPSE))
     eclipseIcon.timer = CreateText(eclipseIcon, 13, "TOPLEFT", 1, -1)
@@ -148,7 +148,7 @@ end
 
 -- outOfRange tints the icon red; label is "DEMO", "DRAG ME" or empty.
 function UI.Update(state, now, hotkey, outOfRange, label)
-    local first, second = Core.Recommend(state, now)
+    local first, second = Core.Display(state, now)
     SetSpell(nextIcon, first)
     SetSpell(afterIcon, second)
     SetHotkey(nextIcon, hotkey(first), BIG, BIG_KEY)

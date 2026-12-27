@@ -2,11 +2,11 @@
 
 WoW-Forever-Addon für Balance-Druiden auf Level 60. Es zeigt den nächsten Spell für ein einzelnes Ziel an und drückt nichts selbst. Unterstützt wird nur der englische Client.
 
-- **Mitte, groß:** nächster Spell. Rot heißt außer Reichweite. Während eines Casts wird das Icon von links nach rechts dunkel.
+- **Mitte, groß:** nächster Spell. Rot heißt außer Reichweite. Während eines Casts steht hier der laufende Spell und wird von links nach rechts dunkel.
 - **Links:** Restzeit von Moonfire (oben) und Insect Swarm (unten)
-- **Rechts:** übernächster Spell (oben) und Eclipse (unten, mit Restzeit und Stacks)
+- **Rechts:** übernächster Spell, während eines Casts der nächste (oben), und Eclipse (unten, mit Restzeit und Stacks)
 
-Die Tastenkürzel stehen auf dem nächsten und dem übernächsten Spell.
+Die Tastenkürzel stehen auf beiden Spell-Icons.
 
 Vorausgesetzt werden maximale Spell-Ränge, Eclipse und 5/5 Starlight Wrath. Nature's Splendor wird automatisch erkannt.
 

@@ -183,6 +183,8 @@ local function StepDemo(now)
     if s.cast then
         Core.OnCastSuccess(s, s.cast.key, now)
         s.inCombat = true
+        demo.busyUntil = now + 0.3 -- reaction time, so that every next spell is seen
+        return
     end
     local key = Core.Recommend(s, now)
     if key == "W" then

@@ -2,7 +2,7 @@
 ## Title: Balance DPS
 ## Notes: Shows the next spell for level 60 Balance Druids. Display only.
 ## Author: k4in
-## Version: 0.3.0
+## Version: 0.3.1
 ## SavedVariables: BalanceDPSDB
 
 Core.lua

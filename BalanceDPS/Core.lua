@@ -213,3 +213,11 @@ function Core.Recommend(s, now)
     Advance(sim, first)
     return first, Pick(sim)
 end
+
+-- What the big and the small icon show: the running cast and the spell to press
+-- after it, or without a cast the next two spells.
+function Core.Display(s, now)
+    local first, second = Core.Recommend(s, now)
+    if Core.CastProgress(s, now) then return s.cast.key, first end
+    return first, second
+end

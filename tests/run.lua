@@ -100,6 +100,34 @@ check("cast progress", Core.CastProgress(s, 105.25), 0.5)
 check("cast progress ends full", Core.CastProgress(s, 107), 1)
 check("lost stop event", Core.CastProgress(s, 108), nil)
 
+-- Wrath, Starfire, Starfire as the player sees it: big icon, small icon
+local function shows(name, t, big, small)
+    local a, b = Core.Display(s, t)
+    check(name, a .. " " .. b, big .. " " .. small)
+end
+s = fight()
+s.dots = { IS = 130, MF = 130 }
+shows("before Wrath", 100, "W", "SF")
+Core.OnCastStart(s, "W", 100, 1.5)
+shows("casting Wrath", 101, "W", "SF")
+Core.OnCastSuccess(s, "W", 101.5)
+shows("Wrath done", 101.5, "SF", "SF")
+Core.OnCastStart(s, "SF", 101.6, 2.5)
+shows("casting the first Starfire", 103, "SF", "SF")
+Core.OnCastSuccess(s, "SF", 104.1)
+shows("first Starfire done", 104.1, "SF", "W")
+Core.OnCastStart(s, "SF", 104.2, 2.5)
+shows("casting the second Starfire", 105, "SF", "W")
+Core.OnCastSuccess(s, "SF", 106.7)
+shows("second Starfire done", 106.7, "W", "SF")
+
+-- An instant has no cast to wait for.
+s = fight()
+s.dots = {}
+shows("before Insect Swarm", 100, "IS", "MF")
+Core.OnCastSuccess(s, "IS", 100)
+shows("right after Insect Swarm", 100, "MF", "W")
+
 s = fight()
 s.dots.IS = nil
 local old = s.dots
